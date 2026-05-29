@@ -10,8 +10,12 @@ from logger import get_logger
 logger = get_logger("wb_parser")
 
 WB_SEARCH_URL = "https://search.wb.ru/exactmatch/ru/common/v9/search"
-WB_CATALOG_URL = "https://catalog.wb.ru/brands/v2/catalog"
-WB_BRANDS_URL = "https://static-basket-01.wb.ru/vol0/data/brands-names-sorted.txt"
+WB_CATALOG_URLS = [
+    "https://catalog.wb.ru/brands/v4/catalog",
+    "https://catalog.wb.ru/brands/v3/catalog",
+    "https://catalog.wb.ru/brands/catalog",
+]
+WB_BRAND_MENU_URL = "https://www.wildberries.ru/_internal/catalog/menu/v12/api"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -19,6 +23,16 @@ HEADERS = {
     "Accept-Language": "ru-RU,ru;q=0.9",
     "Referer": "https://www.wildberries.ru/",
 }
+
+_cookies_file = os.path.join(os.path.dirname(__file__), "wb_cookies.txt")
+if os.path.exists(_cookies_file):
+    with open(_cookies_file, encoding="utf-8") as _f:
+        _cookie_string = _f.read().strip()
+    if _cookie_string:
+        HEADERS["Cookie"] = _cookie_string
+    logger.info("🍪 Cookies загружены из wb_cookies.txt")
+else:
+    logger.warning("⚠️ wb_cookies.txt не найден, запросы без cookies")
 
 # Таблица basket_num по vol согласно документации WB CDN
 _BASKET_RANGES: list[tuple[int, int, int]] = [
@@ -122,17 +136,23 @@ def _fetch_brand_id(brand_name: str) -> Optional[int]:
     if key in _brand_id_cache:
         return _brand_id_cache[key]
 
+    brand_slug = key.replace(" ", "-")
+    params = {
+        "appType": 1,
+        "dest": 1259570983,
+        "id": brand_slug,
+        "lang": "ru",
+        "locale": "ru",
+    }
+
     try:
-        response = requests.get(WB_BRANDS_URL, headers=HEADERS, timeout=15)
+        response = requests.get(WB_BRAND_MENU_URL, params=params, headers=HEADERS, timeout=15)
         response.raise_for_status()
-        for line in response.text.splitlines():
-            parts = line.strip().split(";", 1)
-            if len(parts) == 2:
-                bid, bname = parts
-                if bname.strip().lower() == key:
-                    brand_id = int(bid.strip())
-                    _brand_id_cache[key] = brand_id
-                    return brand_id
+        data = response.json()
+        brand_id = data.get("id")
+        if brand_id is not None:
+            _brand_id_cache[key] = int(brand_id)
+            return int(brand_id)
     except (requests.RequestException, ValueError) as exc:
         logger.error("Ошибка получения brand_id для '%s': %s", brand_name, exc)
 
@@ -151,8 +171,8 @@ def _fetch_via_search(brand_name: str) -> Optional[list[dict]]:
         "lang": "ru",
     }
 
+    time.sleep(random.uniform(3, 7))
     for attempt in range(1, 4):
-        time.sleep(random.uniform(1.5, 3.5))
         try:
             response = requests.get(WB_SEARCH_URL, params=params, headers=HEADERS, timeout=10)
         except requests.RequestException as exc:
@@ -181,38 +201,63 @@ def _fetch_via_search(brand_name: str) -> Optional[list[dict]]:
 
 def _fetch_via_catalog(brand_name: str) -> Optional[list[dict]]:
     """None означает что brand_id не найден или все 3 попытки вернули 429."""
-    brand_id = _fetch_brand_id(brand_name)
-    if brand_id is None:
-        logger.error("Не удалось получить brand_id для '%s'", brand_name)
-        return None
+    env_brand_id = os.environ.get("BRAND_ID")
+    if env_brand_id:
+        brand_id = int(env_brand_id)
+    else:
+        brand_id = _fetch_brand_id(brand_name)
+        if brand_id is None:
+            logger.error("Не удалось получить brand_id для '%s'", brand_name)
+            return None
+
+    logger.info("✅ Используем catalog endpoint: brand_id=%s", brand_id)
 
     params = {
         "appType": 1,
+        "brand": brand_id,
         "curr": "rub",
         "dest": -1257786,
-        "sort": "newly",
+        "lang": "ru",
         "limit": 100,
-        "brand": brand_id,
+        "sort": "newly",
     }
 
-    for attempt in range(1, 4):
-        time.sleep(random.uniform(1.5, 3.5))
+    catalog_url = None
+    for url in WB_CATALOG_URLS:
+        logger.info("Пробуем URL: %s", url)
         try:
-            response = requests.get(WB_CATALOG_URL, params=params, headers=HEADERS, timeout=10)
+            probe = requests.get(url, params=params, headers=HEADERS, timeout=10)
+        except requests.RequestException as exc:
+            logger.error("Ошибка запроса к %s: %s", url, exc)
+            continue
+        if probe.status_code != 404:
+            catalog_url = url
+            break
+        logger.warning("404 на %s, пробуем следующий", url)
+
+    if catalog_url is None:
+        logger.error("Все catalog URL вернули 404")
+        return None
+
+    time.sleep(10)
+    for attempt in range(1, 6):
+        try:
+            response = requests.get(catalog_url, params=params, headers=HEADERS, timeout=10)
         except requests.RequestException as exc:
             logger.error("Ошибка запроса к WB catalog: %s", exc)
             return None
 
         if response.status_code == 429:
-            wait = random.uniform(5, 10)
-            logger.warning("429 Too Many Requests catalog (попытка %d/3), ждём %.1f сек", attempt, wait)
+            wait = random.uniform(15, 25)
+            logger.warning("429 Too Many Requests catalog (попытка %d/5), ждём %.1f сек", attempt, wait)
             time.sleep(wait)
-            if attempt == 3:
+            if attempt == 5:
                 return None
             continue
 
         try:
             response.raise_for_status()
+            logger.debug("WB catalog raw response (первые 500 символов): %s", response.text[:500])
             data = response.json()
         except (requests.HTTPError, ValueError) as exc:
             logger.error("Ошибка обработки ответа WB catalog: %s", exc)
@@ -226,19 +271,26 @@ def _fetch_via_catalog(brand_name: str) -> Optional[list[dict]]:
 def fetch_new_products(brand_name: str, limit: int = 100) -> list[WBProduct]:
     logger.info("Запрашиваем WB: brand=%s", brand_name)
 
-    products_raw = _fetch_via_search(brand_name)
-
-    if products_raw is not None:
-        logger.info("✅ Данные получены через search endpoint")
-    else:
-        logger.warning("⚠️ search endpoint недоступен, пробуем catalog endpoint")
+    if os.environ.get("BRAND_ID"):
+        logger.info("⚡ BRAND_ID задан, пропускаем search, используем catalog напрямую")
         products_raw = _fetch_via_catalog(brand_name)
-
         if products_raw is not None:
             logger.info("✅ Данные получены через catalog endpoint")
         else:
             logger.warning("⚠️ WB недоступен, используем mock-данные для демонстрации")
             products_raw = _mock_products(brand_name)
+    else:
+        products_raw = _fetch_via_search(brand_name)
+        if products_raw is not None:
+            logger.info("✅ Данные получены через search endpoint")
+        else:
+            logger.warning("⚠️ search endpoint недоступен, пробуем catalog endpoint")
+            products_raw = _fetch_via_catalog(brand_name)
+            if products_raw is not None:
+                logger.info("✅ Данные получены через catalog endpoint")
+            else:
+                logger.warning("⚠️ WB недоступен, используем mock-данные для демонстрации")
+                products_raw = _mock_products(brand_name)
 
     if not products_raw:
         logger.warning("WB вернул пустой список товаров для бренда '%s'", brand_name)

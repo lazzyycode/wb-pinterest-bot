@@ -22,12 +22,13 @@ def load_config() -> Config:
     board_id = os.getenv("PINTEREST_BOARD_ID", "")
     brand_name = os.getenv("BRAND_NAME", "")
 
-    if not token:
-        raise ValueError("PINTEREST_ACCESS_TOKEN не задан в .env")
-    if not board_id:
-        raise ValueError("PINTEREST_BOARD_ID не задан в .env")
     if not brand_name:
         raise ValueError("BRAND_NAME не задан в .env")
+    if not DRY_RUN:
+        if not token:
+            raise ValueError("PINTEREST_ACCESS_TOKEN не задан в .env")
+        if not board_id:
+            raise ValueError("PINTEREST_BOARD_ID не задан в .env")
 
     return Config(
         pinterest_access_token=token,

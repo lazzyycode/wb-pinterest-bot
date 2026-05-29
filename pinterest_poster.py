@@ -28,7 +28,7 @@ class PinterestPoster:
             f"🛍 Купить на Wildberries"
         )
 
-    def post_pin_via_url(
+    def _post_pin_via_url(
         self,
         name: str,
         price: float,
@@ -66,7 +66,7 @@ class PinterestPoster:
             logger.error("Сетевая ошибка при создании пина: %s", exc)
             return None
 
-    def post_pin_via_file(
+    def _post_pin_via_file(
         self,
         name: str,
         price: float,
@@ -199,14 +199,13 @@ class PinterestPoster:
             return "dry-run-fake-id"
 
         if image_path:
-            pin_id = self.post_pin_via_file(name, price, image_path, card_url)
+            pin_id = self._post_pin_via_file(name, price, image_path, card_url)
             if pin_id:
                 return pin_id
-            # Fallback на URL если загрузка файла не удалась
             logger.info("Fallback: постим через image_url")
 
         if image_url:
-            return self.post_pin_via_url(name, price, image_url, card_url)
+            return self._post_pin_via_url(name, price, image_url, card_url)
 
         logger.error("Нет ни файла, ни URL для пина '%s'", name)
         return None

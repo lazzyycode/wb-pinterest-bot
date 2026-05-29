@@ -1,7 +1,6 @@
 import io
 import os
 import tempfile
-from pathlib import Path
 from typing import Optional
 
 import requests
@@ -50,27 +49,18 @@ def _add_price_overlay(image_bytes: bytes, price: float) -> Optional[bytes]:
 
         price_text = f"{price:,.0f} ₽".replace(",", " ")
 
-        font: ImageFont.ImageFont | ImageFont.FreeTypeFont
-        try:
-            # Пробуем системные шрифты по приоритету
-            font_candidates = [
-                "arial.ttf",
-                "Arial.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                "/System/Library/Fonts/Helvetica.ttc",
-            ]
-            font = None  # type: ignore[assignment]
-            for candidate in font_candidates:
-                if Path(candidate).exists() or not Path(candidate).is_absolute():
-                    try:
-                        font = ImageFont.truetype(candidate, FONT_SIZE)
-                        break
-                    except (IOError, OSError):
-                        continue
-            if font is None:
-                font = ImageFont.load_default()
-        except Exception:
-            font = ImageFont.load_default()
+        font = ImageFont.load_default()
+        for candidate in [
+            "arial.ttf",
+            "Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+        ]:
+            try:
+                font = ImageFont.truetype(candidate, FONT_SIZE)
+                break
+            except (IOError, OSError):
+                continue
 
         bbox = draw.textbbox((0, 0), price_text, font=font)
         text_w = bbox[2] - bbox[0]
