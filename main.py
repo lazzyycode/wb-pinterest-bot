@@ -2,7 +2,7 @@ import time
 import schedule
 from typing import Optional
 
-from config import load_config, Config
+from config import load_config, Config, DRY_RUN
 from database import Database
 from wb_parser import fetch_new_products, WBProduct
 from image_processor import process_product_image, cleanup_tmp_file
@@ -114,6 +114,8 @@ def run_posting_cycle(config: Config, db: Database, poster: PinterestPoster) -> 
 
 def main() -> None:
     logger.info("Запуск WB → Pinterest бота")
+    if DRY_RUN:
+        logger.warning("⚠️  DRY RUN MODE: пины не публикуются, только логирование")
 
     try:
         config = load_config()

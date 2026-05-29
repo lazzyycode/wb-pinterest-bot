@@ -1,5 +1,7 @@
+import json
 from typing import Optional
 import requests
+import config
 from logger import get_logger
 
 logger = get_logger("pinterest_poster")
@@ -179,6 +181,23 @@ class PinterestPoster:
         card_url: str,
     ) -> Optional[str]:
         """Главный метод: постит пин через файл или URL (fallback)."""
+        if config.DRY_RUN:
+            payload = {
+                "board_id": self.board_id,
+                "title": name[:100],
+                "description": self._build_description(name, price),
+                "link": card_url,
+                "media_source": {
+                    "source_type": "image_url",
+                    "url": image_url,
+                },
+            }
+            logger.info(
+                "DRY RUN — пин НЕ отправлен. Payload: %s",
+                json.dumps(payload, ensure_ascii=False, indent=2),
+            )
+            return "dry-run-fake-id"
+
         if image_path:
             pin_id = self.post_pin_via_file(name, price, image_path, card_url)
             if pin_id:

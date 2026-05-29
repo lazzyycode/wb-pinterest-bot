@@ -4,6 +4,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+DRY_RUN: bool = os.getenv("DRY_RUN", "false").lower() == "true"
+
 
 @dataclass(frozen=True)
 class Config:
